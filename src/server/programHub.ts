@@ -152,7 +152,7 @@ function proxyTransfer(req: Request, res: Response, authorization: string): void
   const resource = req.path.slice(transferPrefix.length);
   let method: string;
   if (resource === "" || /^[a-f0-9]{32}\/file$/.test(resource)) method = "GET";
-  else if (resource === "file" || resource === "text") method = "POST";
+  else if (resource === "file" || resource === "text" || resource === "import") method = "POST";
   else if (/^[a-f0-9]{32}$/.test(resource)) method = "DELETE";
   else {
     res.status(404).end();
@@ -162,12 +162,9 @@ function proxyTransfer(req: Request, res: Response, authorization: string): void
     res.set("Allow", method).status(405).end();
     return;
   }
-  const box = req.get("x-unt-box");
-  if (!box || !/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/.test(box)) {
-    res.status(400).json({ error: "Nepieciešams ierīču savienošanas kods." });
-    return;
-  }
-  const headers: Record<string, string> = { "x-unt-box": box };
+  const headers: Record<string, string> = {};
+  const legacyBox = req.get("x-unt-box");
+  if (legacyBox !== undefined) headers["x-unt-box"] = legacyBox;
   if (method !== "GET") {
     const origin = req.get("origin");
     if ((origin && origin !== "https://app.untitled.lv") || req.get("x-unt-transfer") !== "1") {

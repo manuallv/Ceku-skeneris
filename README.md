@@ -109,7 +109,7 @@ Opening `app.untitled.lv` in a browser takes you to the UNT program portal at `/
 
 The Node app streams the portal and its release files from the UNT VPS. The branded portal has a password-only login, with a signed session cookie scoped to `/programmas/`. The bridge authenticates to the VPS on the server side.
 
-The transfer view at `/programmas/#parsutisana` uses a device pairing code in addition to the portal login. The bridge streams binary uploads and downloads and forwards the pairing header only on authenticated transfer routes. Transfer storage and expiry are managed by the Hub API on the VPS.
+The transfer view at `/programmas/#parsutisana` shows the same inbox on every device signed into the portal account. The bridge streams uploads and downloads. Browsers that used the earlier pairing feature automatically bring their unexpired transfers into the shared inbox. The Hub API on the VPS handles storage and expiry.
 
 Store the login settings in `.program-hub-auth.json` in the deployed Node application root, with permissions `0600`. The file contains a hex-encoded 16-byte `salt`, a hex-encoded 32-byte scrypt `passwordHash` derived with the salt bytes, a separate random hex-encoded 32-byte `sessionKey`, and the `upstreamAuthorization` Basic header for the VPS. Restart the Node app after replacing the file. Without valid settings, the private portal is unavailable while the scanner and public releases continue to operate.
 
