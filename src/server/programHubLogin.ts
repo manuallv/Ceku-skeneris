@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 const portalPath = "/programmas/";
 const cookieName = "__Secure-unt_programmas";
 const sessionDurationMs = 14 * 24 * 60 * 60 * 1000;
-const allowedTabs = new Set(["#programmas", "#lejupielades", "#ierices", "#izlaidumi", "#favoriti", "#serveris"]);
+const allowedTabs = new Set(["#programmas", "#lejupielades", "#ierices", "#izlaidumi", "#favoriti", "#serveris", "#parsutisana"]);
 const derivePassword = promisify(scrypt);
 
 type LoginSettings = {

@@ -29,8 +29,10 @@ const launchScript = `
   window.location.replace(destination + window.location.search + window.location.hash);
 `;
 
-const staticPaths = new Set(["/", "/index.html", "/styles.css", "/app.js", "/catalog.js"]);
+const staticPaths = new Set(["/", "/index.html", "/styles.css", "/app.js", "/catalog.js", "/transfers.js"]);
 const portalApiReads = new Set(["/portal/status", "/portal/state", "/portal/devices"]);
+const transferPrefix = "/portal/transfers/";
+const maxTransferBytes = 100 * 1024 * 1024;
 const deviceControlPath = /^\/portal\/devices\/[a-z0-9][a-z0-9-]{0,62}\/control$/;
 const forwardedRequestHeaders = ["range", "if-range", "if-none-match", "if-modified-since"] as const;
 const forwardedResponseHeaders = [
@@ -48,6 +50,12 @@ export function registerProgramHub(app: Express, clientDir: string): void {
   app.get(/^\/programmas$/, (_req, res) => res.redirect(302, portalPath));
   const login = registerProgramHubLogin(app);
   app.use("/programmas", (req, res) => {
+    if (req.path.startsWith(transferPrefix)) {
+      const authorization = login.upstreamAuthorization(req);
+      if (!authorization) login.requireLogin(res, false);
+      else proxyTransfer(req, res, authorization);
+      return;
+    }
     const upstreamPath = portalResource(req.path);
     if (!upstreamPath) {
       res.status(404).end();
@@ -139,14 +147,72 @@ function portalResource(pathname: string): string | undefined {
   }
 }
 
-function proxyPortal(req: Request, res: Response, upstreamPath: string, authorization?: string, body?: string): void {
-  const headers: Record<string, string> = {};
+function proxyTransfer(req: Request, res: Response, authorization: string): void {
+  res.set("Cache-Control", "no-store");
+  const resource = req.path.slice(transferPrefix.length);
+  let method: string;
+  if (resource === "" || /^[a-f0-9]{32}\/file$/.test(resource)) method = "GET";
+  else if (resource === "file" || resource === "text") method = "POST";
+  else if (/^[a-f0-9]{32}$/.test(resource)) method = "DELETE";
+  else {
+    res.status(404).end();
+    return;
+  }
+  if (req.method !== method) {
+    res.set("Allow", method).status(405).end();
+    return;
+  }
+  const box = req.get("x-unt-box");
+  if (!box || !/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/.test(box)) {
+    res.status(400).json({ error: "Nepieciešams ierīču savienošanas kods." });
+    return;
+  }
+  const headers: Record<string, string> = { "x-unt-box": box };
+  if (method !== "GET") {
+    const origin = req.get("origin");
+    if ((origin && origin !== "https://app.untitled.lv") || req.get("x-unt-transfer") !== "1") {
+      res.status(403).end();
+      return;
+    }
+    headers["x-unt-transfer"] = "1";
+  }
+  if (resource === "file") {
+    const length = req.get("content-length");
+    const name = req.get("x-unt-filename");
+    if (req.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/octet-stream" ||
+        !name || (length !== undefined && !/^\d+$/.test(length)) || req.get("content-encoding")) {
+      res.status(400).json({ error: "Nederīgs faila pieprasījums." });
+      return;
+    }
+    if (length !== undefined && Number(length) > maxTransferBytes) {
+      res.status(413).json({ error: "Fails pārsniedz 100 MiB." });
+      return;
+    }
+    if (length !== undefined) headers["content-length"] = length;
+    headers["content-type"] = "application/octet-stream";
+    headers["x-unt-filename"] = name;
+    proxyPortal(req, res, req.path, authorization, req, headers);
+    return;
+  }
+  if (resource === "text") {
+    if (!req.is("application/json") || typeof req.body?.text !== "string") {
+      res.status(400).json({ error: "Nepieciešams teksts." });
+      return;
+    }
+    proxyPortal(req, res, req.path, authorization, JSON.stringify({ text: req.body.text }), headers);
+    return;
+  }
+  proxyPortal(req, res, req.path, authorization, undefined, headers);
+}
+
+function proxyPortal(req: Request, res: Response, upstreamPath: string, authorization?: string,
+  body?: string | Request, headers: Record<string, string> = {}): void {
   for (const name of forwardedRequestHeaders) {
     const value = req.get(name);
     if (value) headers[name] = value;
   }
   if (authorization) headers.authorization = authorization;
-  if (body !== undefined) {
+  if (typeof body === "string") {
     headers["content-type"] = "application/json";
     headers["content-length"] = String(Buffer.byteLength(body));
   }
@@ -157,7 +223,7 @@ function proxyPortal(req: Request, res: Response, upstreamPath: string, authoriz
     method: req.method,
     path: upstreamPath,
     headers,
-    timeout: 30_000
+    timeout: upstreamPath.startsWith(transferPrefix) ? 90_000 : 30_000
   }, (response) => {
     const status = response.statusCode ?? 502;
     if (upstreamPath === looperOpenPath && status >= 300 && status < 400) {
@@ -193,5 +259,10 @@ function proxyPortal(req: Request, res: Response, upstreamPath: string, authoriz
     if (res.headersSent) res.destroy();
     else res.status(502).type("text").send("Programmu centrs pašlaik nav sasniedzams.");
   });
-  upstream.end(body);
+  if (typeof body === "object") {
+    body.on("error", () => upstream.destroy());
+    body.pipe(upstream);
+  } else {
+    upstream.end(body);
+  }
 }
